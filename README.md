@@ -1,161 +1,208 @@
-<div align="center">
-    <img src="docs/logo/logo.jpg" width="500px" align="center" alt="sf metadata linter logo" />
-</div>
-</br>
-<div align="center">
-    Skystats is an application to retrieve, store, and display interesting aircraft ADS-B data received via an SDR.
-    </br></br>
-    ⚠️ Skystats is still in early development and considered "beta" so expect bugs and instability.
-</div>
-</br>
+# sdr-enthusiasts/docker-skystats
 
+[![Discord](https://img.shields.io/discord/734090820684349521)](https://discord.gg/86Tyxjcd94)
+
+![Skystats logo](docs/logo/logo.jpg)
+
+Skystats retrieves, stores and displays interesting aircraft ADS-B data received via an SDR. It reads the `aircraft.json` that [readsb](https://github.com/wiedehopf/readsb) and [docker-adsb-ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) serve, and keeps its statistics in a PostgreSQL database.
+
+This repository is the SDR Enthusiasts container of Skystats, forked from [tomcarman/skystats](https://github.com/tomcarman/skystats). All credit for the application goes to Tom Carman.
+
+Skystats is still in early development and considered "beta", so expect bugs and instability.
+
+The image is built for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Up and running](#up-and-running)
+- [Environment variables](#environment-variables)
+- [Ports](#ports)
+- [Data](#data)
+- [plane-alert-db updates](#plane-alert-db-updates)
+- [Custom plane-alert-db csv](#custom-plane-alert-db-csv)
+- [Reset the database password](#reset-the-database-password)
+- [Building from source](#building-from-source)
+- [Screenshots](#screenshots)
+- [Getting help](#getting-help)
 
 ## Overview
 
-* [Go](https://go.dev/) app with [PostgreSQL](https://www.postgresql.org/) database and [Svelte](https://svelte.dev/) + [DaisyUI](https://daisyui.com/) front end
-* ADS-B data is received via [adsb-ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder) / [readsb](https://github.com/wiedehopf/readsb), running on a Raspberry Pi 4 attached to an SDR + aerial ([see it here!](docs/setup/aerial.jpg))
-* The application consumes aircraft data from the readsb [aircraft.json](https://github.com/wiedehopf/readsb-githist/blob/dev/README-json.md) file
-* A [gin](https://gin-gonic.com/) API surfaces information from the postgres database to the web frontend
-* Registration & routing data is retrieved from the [adsb-db](https://github.com/mrjackwills/adsbdb) API
-* "Interesting" aircraft are identified via a local copy of the [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)
+- A [Go](https://go.dev/) app with a [PostgreSQL](https://www.postgresql.org/) database and a [Svelte](https://svelte.dev/) + [DaisyUI](https://daisyui.com/) front end
+- Aircraft data comes from the readsb [aircraft.json](https://github.com/wiedehopf/readsb-githist/blob/dev/README-json.md) file
+- A [gin](https://gin-gonic.com/) API serves the statistics from the database to the web front end
+- Registration and routing data comes from the [adsbdb](https://github.com/mrjackwills/adsbdb) API
+- "Interesting" aircraft are identified with a local copy of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)
 
 ## Features
-* "Above Me" - live view of 5 nearest aircraft with routing information
-* Total aircraft seen (past hour, day, all time)
-* Total aircraft with route data
-* Unique Countries
-* Unique Airports
-* Top Airlines
-* Top Airports (Domestic, International)
-* Top Countries (Origin, Destination)
-* Top Routes
-* Interesting Aircraft (Miiltary, Government, Police, Civilian)
-* Fastest Aircraft
-* Slowest Aircraft
-* Highest Aircraft
-* Lowest Aircraft
 
-## Setup
+- "Above Me": a live view of the 5 nearest aircraft, with routing information
+- Total aircraft seen (past hour, day, all time)
+- Total aircraft with route data
+- Unique countries
+- Unique airports
+- Top airlines
+- Top airports (domestic, international)
+- Top countries (origin, destination)
+- Top routes
+- Interesting aircraft (military, government, police, civilian)
+- Fastest, slowest, highest and lowest aircraft
 
-### Running in Docker (recommended)
+## Up and running
 
-Using Skystats in Docker is the easiest way to get up and running.
+Skystats needs a separate PostgreSQL container. This example runs both, and reads `aircraft.json` from an `ultrafeeder` container on the same Docker network:
 
-* Copy the contents of [`.env.example`](.env.example) into a new file called `.env`
-* Populate `.env` with all required values. See [Environment Variables](#environment-variables)
-* Download [`example.compose.yml`](example.compose.yml) and name it compose.yml
-* Run `docker compose up -d`
-* The interface should be available on `localhost:5173` where localhost is the IP of the docker host
+```yaml
+services:
+  skystats:
+    image: ghcr.io/sdr-enthusiasts/docker-skystats:latest
+    container_name: skystats
+    hostname: skystats
+    restart: unless-stopped
+    depends_on:
+      skystats-db:
+        condition: service_healthy
+    ports:
+      - 5173:80
+    environment:
+      - READSB_AIRCRAFT_JSON=http://ultrafeeder/data/aircraft.json
+      - DB_HOST=skystats-db
+      - DB_USER=skystats
+      - DB_PASSWORD=change-me
+      - DB_NAME=skystats_db
+      - LAT=51.4700
+      - LON=-0.4543
+      - DOMESTIC_COUNTRY_ISO=GB
 
-Alternatively there are some [Advanced Setup](#advanced-setup) options.
-</br>
-
-### Environment Variables
-
-| Environment Variable | Description | Example |
-|---|---|---|
-| READSB_AIRCRAFT_JSON | URL of where readsb [aircraft.json](https://github.com/wiedehopf/readsb-githist/blob/dev/README-json.md) is being served e.g. http://yourhost:yourport/data/aircraft.json | `http://192.168.1.100:8080/data/aircraft.json` |
-| DB_HOST | Postgres host. If running in docker this should be the name of the postgres container. If running locally it should be the IP/hostname of wherever postgres is hosted. | Docker: `skystats-db` <br/> Local: `192.168.1.10` |
-| DB_PORT | Postgres port | `5432` |
-| DB_USER | Postgres username | `user` |
-| DB_PASSWORD | Postgres password | `1234` |
-| DB_NAME | Postgres database name | `skystats_db` |
-| DOMESTIC_COUNTRY_ISO | ISO 2-letter country code of the country your receiver is in - used to generate the "Domestic Airport" stats. | `GB` |
-| LAT | Lattitude of your receiver. | `XX.XXXXXX` |
-| LON | Longitude of your receiver. | `YY.YYYYYY` |
-| RADIUS | Distance in km from your receiver that you want to record aircraft. Set to a distance greater than that of your receiver to capture all aircraft. | `1000` |
-| ABOVE_RADIUS | Radius for the "Above Timeline" <br/> **Note: currently only 20km supported.** | `20` |
-| LOG_LEVEL | Logging level e.g. `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. <br/><br/> The default/recommended level is `INFO`, but `DEBUG` can be used if needed. <br/><br/> Note: `DEBUG` will also cause the Gin API server to run in "debug" mode with more verbose logging. |`INFO`|
-
-<br/>
-
-## Support / Feeback
-
-Skystats is still under early active development. If you're having issues getting it running, or have suggestions/feedback, then the best place to get support is on the [#skystats](https://discord.gg/znkBr2eyev) channel in the [SDR Enthusiasts Discord](https://discord.gg/86Tyxjcd94). Alternatively you can raise an [Issue](https://github.com/tomcarman/skystats/issues) in GitHub, and I'll do my best to support.
-</br>
-
-
-## Advanced Setup
-
-The intention is for Skystats to be run via the [provided Docker containers](#setup). However, if you want to run locally or if you want to contribute by developing, see below guidance.
-
-### Running locally
-
-* BYO postgres database (in a Docker container or other)
-* Copy the contents of [`.env.example`](.env.example) into a new file called `.env`
-* Populate `.env` with all required values. See [Environment Variables](#environment-variables)
-* Download the latest [release binary](https://github.com/tomcarman/skystats/releases) for your OS/arch
-* Execute e.g. `./skystats`
-* TODO: Instructions to run the webserver
-
-
-### Compile from source (e.g. to develop)
-* BYO postgres database (in a Docker container or other)
-* Clone this repository
-* Copy the contents of `.env.example` into a new file called `.env`
-* Populate `.env` with all required values. See [Environment Variables](#environment-variables)
-* Change to the `core` folder e.g. `cd core`
-* Compile with `go build -o skystats-daemon`
-* Run the app `./skystats-daemon`
-    * It can be terminated via `kill $(cat skystats/core/skystats.pid)`
-* Run the webserver
-    * Change to the /web directory e.g. `cd ../web`
-    * Start the webserver with `npm run dev -- --host`
-* See [`build`](/scripts/build) for a script to automate some of this
-
-## Advanced Use Cases
-
-### Custom plane-alert-db csv
-
-If you live in an area where you frequently see planes that you are not interested in, you can provide a custom version of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db).
-
-This expects a file identical in structure to https://github.com/sdr-enthusiasts/plane-alert-db/blob/main/plane-alert-db-images.csv
-
-Add the following to the `.env` file:
-```
-PLANE_DB_URL=some/custom/location/plane-alert-db.csv
+  skystats-db:
+    image: postgres:17
+    container_name: skystats-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=skystats
+      - POSTGRES_PASSWORD=change-me
+      - POSTGRES_DB=skystats_db
+    volumes:
+      - /opt/adsb/skystats/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skystats -d skystats_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 ```
 
-And the following to `compose.yml` under the `skystats` service:
+`DB_USER`, `DB_PASSWORD` and `DB_NAME` must match `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`. The web interface is then on port `5173` of the Docker host.
+
+If ultrafeeder runs on another host, point `READSB_AIRCRAFT_JSON` at it instead, for example `http://192.168.1.100:8080/data/aircraft.json`.
+
+## Environment variables
+
+| Variable               | Description                                                                                                                                                         | Default       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `READSB_AIRCRAFT_JSON` | Required. URL of the readsb `aircraft.json`, for example `http://ultrafeeder/data/aircraft.json`.                                                                    | unset         |
+| `DB_HOST`              | Hostname of the PostgreSQL container.                                                                                                                               | `skystats-db` |
+| `DB_PORT`              | PostgreSQL port.                                                                                                                                                    | `5432`        |
+| `DB_USER`              | Required. PostgreSQL user.                                                                                                                                          | unset         |
+| `DB_PASSWORD`          | Required. PostgreSQL password.                                                                                                                                      | unset         |
+| `DB_NAME`              | Required. PostgreSQL database name.                                                                                                                                 | unset         |
+| `LAT`                  | Required. Latitude of your receiver. `READSB_LAT` is accepted too.                                                                                                  | unset         |
+| `LON`                  | Required. Longitude of your receiver. `READSB_LON` is accepted too.                                                                                                 | unset         |
+| `DOMESTIC_COUNTRY_ISO` | Required. ISO 2-letter code of the country your receiver is in, used for the "Domestic Airport" statistics.                                                         | unset         |
+| `RADIUS`               | Distance in km from your receiver within which aircraft are recorded. Set it beyond your receiver's range to record every aircraft.                                 | `1000`        |
+| `ABOVE_RADIUS`         | Radius in km of the "Above Me" timeline. Only `20` is currently supported.                                                                                          | `20`          |
+| `LOG_LEVEL`            | One of `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. `DEBUG` also runs the API server in debug mode, with more verbose logging.                                         | `INFO`        |
+| `PLANE_DB_URL`         | URL of a custom plane-alert-db csv. See [Custom plane-alert-db csv](#custom-plane-alert-db-csv).                                                                    | unset         |
+
+If a required variable is missing, the container logs which ones and does not start Skystats.
+
+## Ports
+
+| Port | Description        |
+| ---- | ------------------ |
+| `80` | Web interface, API |
+
+## Data
+
+Skystats keeps all of its data in PostgreSQL, so the only volume to persist is the database container's `/var/lib/postgresql/data`.
+
+## plane-alert-db updates
+
+plane-alert-db is stored in the database. When it starts, Skystats asks GitHub for the current version of the plane-alert-db csv and downloads it only if it changed. If GitHub can't be reached, the stored copy is used. To pick up a new plane-alert-db version, restart the container.
+
+## Custom plane-alert-db csv
+
+If you frequently see aircraft you are not interested in, you can provide your own version of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db). Set `PLANE_DB_URL` to its URL:
+
+```yaml
+environment:
+  - PLANE_DB_URL=https://example.com/my-plane-alert-db.csv
 ```
-- PLANE_DB_URL=${PLANE_DB_URL}
+
+The csv must have the same columns as [plane-alert-db-images.csv](https://github.com/sdr-enthusiasts/plane-alert-db/blob/main/plane-alert-db-images.csv). A custom csv is only loaded into an empty database and is not updated afterwards.
+
+## Reset the database password
+
+Open a psql console:
+
+```bash
+docker exec -it skystats-db psql --dbname=skystats_db --username=skystats
 ```
 
-**⚠️ The format of the csv must match the format of combined plane data + image file from plane-alert-db**
+Set the new password, then update `DB_PASSWORD` and `POSTGRES_PASSWORD` to match:
 
-### Reset DB password
-
-Get a psql console:
-
-```
-docker exec -it skystats-db psql --dbname=skystats_db --username=skystats-user
+```sql
+ALTER USER "skystats" PASSWORD 'new-password';
 ```
 
-Set new password:
+## Building from source
 
-```
-alter user "skystats-user" password 'NEW_PASS';
-```
+The repository's Nix flake provides Go, Node.js and the lint tools: run `nix develop`, or `direnv allow`.
 
-<br/>
+1. Bring your own PostgreSQL database, in a container or otherwise.
+2. Copy [`.env.example`](.env.example) to `.env` and fill in the [environment variables](#environment-variables).
+3. Build and run the daemon:
+
+   ```bash
+   go build -o core/skystats-daemon ./core
+   cd core && ./skystats-daemon
+   ```
+
+   Outside Docker it runs in the background. Stop it with `kill "$(cat skystats.pid)"`.
+
+4. Run the web front end:
+
+   ```bash
+   cd web
+   npm install
+   npm run dev -- --host
+   ```
+
+To build the image: `docker build -t skystats .`
 
 ## Screenshots
 
 ### Home
+
 ![Home](docs/screenshots/1_Home.png)
-</br>
-![AboveMeModal](docs/screenshots/2_AboveMeModal.png)
-</br>
 
-### Route Stats
-![RouteStats](docs/screenshots/3_RouteStats.png)
-</br>
+![Above Me](docs/screenshots/2_AboveMeModal.png)
 
-### Interesting Aircraft
-![InterestingSeen](docs/screenshots/4_InterestingStats.png)
-</br>
-![InterestingModal](docs/screenshots/5_InterestingModal.png)
-</br>
+### Route statistics
 
-### Motion Stats
-![MotionStats](docs/screenshots/6_MotionStats.png)
+![Route statistics](docs/screenshots/3_RouteStats.png)
+
+### Interesting aircraft
+
+![Interesting aircraft seen](docs/screenshots/4_InterestingStats.png)
+
+![Interesting aircraft details](docs/screenshots/5_InterestingModal.png)
+
+### Motion statistics
+
+![Motion statistics](docs/screenshots/6_MotionStats.png)
+
+## Getting help
+
+The best place for help or feedback is the [#skystats](https://discord.gg/znkBr2eyev) channel on the [SDR Enthusiasts Discord](https://discord.gg/86Tyxjcd94). You can also [open an issue](https://github.com/sdr-enthusiasts/docker-skystats/issues).

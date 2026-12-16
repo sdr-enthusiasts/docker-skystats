@@ -23,3 +23,15 @@ docs/
 *.swp
 *.swo
 *~
+
+# Dev environment and CI
+.direnv
+.github
+flake.nix
+flake.lock
+renovate.json
+web/node_modules
+web/dist
+source-stubs
+.pre-commit-config.yaml
+.envrc

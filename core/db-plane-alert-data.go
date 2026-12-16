@@ -208,29 +208,49 @@ func checkForUpdates(pg *postgres, isCustom bool) (needsUpdating bool, commitHas
 		return false, "", fmt.Errorf("Error checking interesting_aircraft table: %w", err)
 	}
 
-	if count == 0 {
-		return true, "", nil
-	} else if isCustom { // If not empty and custom, skip updates, abort
-		return false, "", nil
+	// A custom csv has no commit hash to compare, so it is only loaded into an empty table
+	if isCustom {
+		return count == 0, "", nil
 	}
 
-	// Otherwise, check if newer commit hash
 	var existingCommitHash sql.NullString
-	err = pg.db.QueryRow(context.Background(), "SELECT commit_hash FROM interesting_aircraft LIMIT 1").Scan(&existingCommitHash)
-	if err != nil {
-		return false, "", fmt.Errorf("Error checking interesting_aircraft table: %w", err)
+	if count > 0 {
+		err = pg.db.QueryRow(context.Background(), "SELECT commit_hash FROM interesting_aircraft LIMIT 1").Scan(&existingCommitHash)
+		if err != nil {
+			return false, "", fmt.Errorf("Error checking interesting_aircraft table: %w", err)
+		}
 	}
 
-	latestCommitHash, err := getLatestCommitHash()
-	if err != nil {
-		return false, "", fmt.Errorf("Error getting latest commit hash: %w", err)
+	latestCommitHash, latestErr := getLatestCommitHash()
+	if latestErr != nil {
+		if count > 0 {
+			log.Warn().Msgf("Unable to check plane-alert-db for updates, keeping cached interesting aircraft data: %v", latestErr)
+		} else {
+			log.Warn().Msgf("Unable to get plane-alert-db commit hash, downloading anyway: %v", latestErr)
+		}
 	}
 
-	if !existingCommitHash.Valid || latestCommitHash != existingCommitHash.String {
-		return true, latestCommitHash, nil
+	needsUpdating, commitHash = decidePlaneAlertUpdate(count, existingCommitHash, latestCommitHash, latestErr)
+	return needsUpdating, commitHash, nil
+}
+
+// decidePlaneAlertUpdate decides whether the default plane-alert-db csv needs downloading,
+// and which commit hash to store alongside it. Cached data is kept whenever the latest
+// commit hash cannot be determined, so a GitHub API outage or rate limit never causes a download.
+func decidePlaneAlertUpdate(count int, existingCommitHash sql.NullString, latestCommitHash string, latestErr error) (needsUpdating bool, commitHash string) {
+	if latestErr != nil {
+		if count == 0 {
+			// Nothing cached yet, so download. An empty hash makes the next successful check refresh it.
+			return true, ""
+		}
+		return false, ""
 	}
 
-	return false, "", nil
+	if count == 0 || !existingCommitHash.Valid || latestCommitHash != existingCommitHash.String {
+		return true, latestCommitHash
+	}
+
+	return false, ""
 }
 
 func getLatestCommitHash() (string, error) {

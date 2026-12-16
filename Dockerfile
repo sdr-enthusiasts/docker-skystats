@@ -1,40 +1,62 @@
-# Build the app
-FROM golang:1.25.3-alpine AS builder
+# The Go binary is cross-compiled and the web UI is architecture independent,
+# so both build stages run natively on the build host instead of under QEMU.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS builder
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 WORKDIR /app
-COPY go.mod go.sum /app
-COPY core /app/core
-COPY data /app/data
-COPY docs /app/docs
+
+COPY go.mod go.sum ./
 RUN go mod download
-ARG VERSION=dev
-ARG COMMIT=none
-ARG DATE=unknown
-RUN DATE="${DATE:-$(date -u +'%Y-%m-%dT%H:%M:%SZ')}" && \
-    go build -ldflags "-s -w -X main.version=${VERSION:-dev} -X main.commit=${COMMIT:-none} -X main.date=${DATE}" -o skystats ./core
 
+COPY core ./core
+COPY data ./data
 
-FROM --platform=$BUILDPLATFORM node:20-alpine AS node
+ARG TARGETOS TARGETARCH TARGETVARIANT VERSION_SHA
+RUN set -x && \
+    commit="${VERSION_SHA:-local}" && \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" GOARM="${TARGETVARIANT#v}" \
+    go build \
+    -trimpath \
+    -ldflags "-s -w -X main.version=dev -X main.commit=${commit:0:7} -X main.date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+    -o skystats ./core
 
-COPY ./web /app
+FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS web
 
-SHELL ["sh", "-o", "pipefail", "-c", "-x"]
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 WORKDIR /app
-RUN \
-    npm install && \
-    npm run build
 
-LABEL org.opencontainers.image.source="https://github.com/tomcarman/skystats"
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --loglevel=error
+
+COPY web ./
+RUN npm run build
+
 FROM ghcr.io/sdr-enthusiasts/docker-baseimage:base
-#SHELL ["/bin/bash", "-o", "pipefail", "-c", "-x"]
 
-ENV \
-    S6_KILL_GRACETIME=100 \
+ENV S6_KILL_GRACETIME=100 \
     API_PORT=8080 \
-    DOCKER_ENV=true
+    DOCKER_ENV=true \
+    LOG_LEVEL=INFO \
+    ABOVE_RADIUS=20 \
+    RADIUS=1000 \
+    DB_HOST=skystats-db \
+    DB_PORT=5432
 
-COPY --from=node /app/dist /app/dist
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY --from=web /app/dist /app/dist
 COPY --from=builder /app/skystats /app/core/skystats
-COPY --from=builder /app/docs/logo /app/docs/logo
+COPY docs/logo /app/docs/logo
 COPY migrations /app/migrations
-
 COPY rootfs/ /
+
+ARG VERSION_SHA
+RUN set -x && \
+    commit="${VERSION_SHA:-local}" && \
+    echo "$(TZ=UTC date +%Y%m%d-%H%M%S)_${commit:0:7}_main" > /.CONTAINER_VERSION
+
+EXPOSE 80
+
+HEALTHCHECK --start-period=120s --interval=60s --timeout=30s CMD ["/scripts/healthcheck.sh"]

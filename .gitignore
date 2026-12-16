@@ -7,3 +7,5 @@ skystats.pid
 .vite
 # Added by goreleaser init:
 dist/
+.direnv
+.pre-commit-config.yaml
