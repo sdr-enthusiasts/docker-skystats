@@ -1,0 +1,31 @@
+#!/command/with-contenv bash
+# shellcheck shell=bash
+
+# shellcheck source=source-stubs/scripts/common
+source /scripts/common
+
+missing=()
+for var in READSB_AIRCRAFT_JSON DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME LAT LON DOMESTIC_COUNTRY_ISO; do
+    if [[ -z "${!var}" ]]; then
+        missing+=("$var")
+    fi
+done
+
+if [[ ${#missing[@]} -gt 0 ]]; then
+    "${s6wrap[@]}" echo "[ERROR] Missing required environment variables: ${missing[*]}. Skystats will not start."
+    stop_service
+fi
+
+# skystats exits if it cannot reach the database, so wait for it rather than restart in a loop
+waited=0
+until timeout 2 bash -c "exec 3<>/dev/tcp/${DB_HOST}/${DB_PORT}" 2>/dev/null; do
+    if ((waited % 30 == 0)); then
+        "${s6wrap[@]}" echo "Waiting for the database at ${DB_HOST}:${DB_PORT}"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+done
+
+# skystats finds its migrations and logo relative to its working directory
+cd /app/core || exit 1
+exec "${s6wrap[@]}" /app/core/skystats

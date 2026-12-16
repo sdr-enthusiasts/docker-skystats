@@ -1,3 +1,2 @@
-#!/command/with-contenv sh
-cd /app/core
-exec s6wrap --prepend=skystats --timestamps --args /app/core/skystats
+#!/bin/sh
+exec /etc/s6-overlay/scripts/skystats
