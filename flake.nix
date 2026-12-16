@@ -33,9 +33,15 @@
           # ── Feature toggles ─────────────────────────────
           check_docker = true;
 
+          # Upstream's application code (tomcarman/skystats) is left as it is,
+          # so this fork can keep merging from upstream without conflicts.
           extraExcludes = [
-            "data/airlines.csv"
-            "web/package-lock.json"
+            "^core/"
+            "^data/"
+            "^docs/"
+            "^migrations/"
+            "^scripts/build$"
+            "^web/"
           ];
         };
       });
