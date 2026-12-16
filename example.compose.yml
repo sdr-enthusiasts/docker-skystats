@@ -1,41 +1,36 @@
 services:
   skystats:
-    image: ghcr.io/tomcarman/skystats:latest
+    image: ghcr.io/sdr-enthusiasts/docker-skystats:latest
+    container_name: skystats
+    hostname: skystats
+    restart: unless-stopped
     depends_on:
       skystats-db:
         condition: service_healthy
     ports:
-      - "5173:80"
-    container_name: skystats
-    hostname: skystats
+      - 5173:80
     environment:
-      # ADSB
-      - READSB_AIRCRAFT_JSON=${READSB_AIRCRAFT_JSON}
-      # PostgreSQL
-      - DB_HOST=${DB_HOST}
-      - DB_PORT=${DB_PORT}
-      - DB_USER=${DB_USER}
-      - DB_PASSWORD=${DB_PASSWORD}
-      - DB_NAME=${DB_NAME}
-      # App
-      - LAT=${LAT}
-      - LON=${LON}
-      - RADIUS=${RADIUS}
-      - ABOVE_RADIUS=${ABOVE_RADIUS}
-      - DOMESTIC_COUNTRY_ISO=${DOMESTIC_COUNTRY_ISO}
-      - LOG_LEVEL=${LOG_LEVEL}
+      - READSB_AIRCRAFT_JSON=http://ultrafeeder/data/aircraft.json
+      - DB_HOST=skystats-db
+      - DB_USER=skystats
+      - DB_PASSWORD=change-me
+      - DB_NAME=skystats_db
+      - LAT=51.4700
+      - LON=-0.4543
+      - DOMESTIC_COUNTRY_ISO=GB
 
   skystats-db:
     image: postgres:17
     container_name: skystats-db
+    restart: unless-stopped
     environment:
-      - POSTGRES_USER=${DB_USER}
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
-      - POSTGRES_DB=${DB_NAME}
+      - POSTGRES_USER=skystats
+      - POSTGRES_PASSWORD=change-me
+      - POSTGRES_DB=skystats_db
     volumes:
-      - ./postgres_data:/var/lib/postgresql/data
+      - /opt/adsb/skystats/postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", "pg_isready -U skystats -d skystats_db"]
       interval: 5s
       timeout: 5s
       retries: 10
